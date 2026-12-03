@@ -363,7 +363,7 @@ function renderPlan(){
     return `<div class="step"><div class="row">${icon(s,1)}<span class="nm">${esc(NAMES[s])}<small>${crafts[s]}× ${fmt(per)} = <b style="color:var(--text)">${fmt(sum)}</b>${extra[s]?' · intermediate':''}</small></span>
       <span class="num" style="min-width:64px"><span style="color:var(--accent);font-weight:700">${crafts[s]}×</span><small style="display:block;color:var(--muted);font-size:10px">done after ${fmt(elapsed)}</small></span></div>
       <div class="stepbtns">${state.active&&state.active.out===s?`<span class="run">⏱ running …</span>`:`<span class="${can===crafts[s]?'':'no'}">${hint}</span>`}
-        <button class="btn sm start" data-start="${s}" ${state.active?'disabled':''}>▶ Start</button>
+        <button class="btn sm start" data-start="${s}" data-n="${crafts[s]}" ${state.active?'disabled':''}>▶ Start ${crafts[s]}×</button>
         <button class="btn sm" data-book="${s}" data-n="1">1× ✓</button>
         ${crafts[s]>1?`<button class="btn sm primary" data-book="${s}" data-n="${crafts[s]}">${crafts[s]}× ✓</button>`:''}</div></div>`;
   }).join("");
@@ -423,24 +423,27 @@ const clock = t => { const d=new Date(t), now=new Date();
   const hm = d.toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"});
   return d.toDateString()===now.toDateString() ? hm : d.toLocaleDateString([], {weekday:"short"})+" "+hm; };
 
-function startCraft(s){
-  if(state.active){ toast("A craft is already running"); return; }
-  const r = BY_OUT[s];
-  r.ing.forEach(i=>setStock(i, stock(i)-1));
-  state.active = {out:s, start:Date.now(), dur:mins(r.time), notified:false};
-  save(); renderAll(); toast(`▶ ${NAMES[s]} started – ingredients deducted`);
+// One crafting order = one recipe, any quantity; duration = quantity × recipe time
+const runN = () => state.active.n || 1;
+function startCraft(s, n){
+  if(state.active){ toast("A crafting order is already running"); return; }
+  const r = BY_OUT[s]; n = Math.max(1, n|0);
+  r.ing.forEach(i=>setStock(i, stock(i)-n));
+  state.active = {out:s, n, start:Date.now(), dur:mins(r.time)*n, notified:false};
+  save(); renderAll(); toast(`▶ ${n}× ${NAMES[s]} started – ingredients deducted`);
 }
 function collectCraft(){
   if(!state.active) return;
-  const s = state.active.out, {extra} = calcNeeds();
-  setStock(s, stock(s)+1);
-  if(state.plan[s]) setPlan(s, state.plan[s] - Math.max(0, 1-(extra[s]||0)));
+  const s = state.active.out, n = runN(), {extra} = calcNeeds();
+  setStock(s, stock(s)+n);
+  if(state.plan[s]) setPlan(s, state.plan[s] - Math.max(0, n-(extra[s]||0)));
   state.active = null; save(); renderAll(); document.title = baseTitle;
-  toast(`✓ ${NAMES[s]} added – start the next craft`);
+  toast(`✓ ${n}× ${NAMES[s]} added – start the next order`);
 }
 function cancelCraft(){
   if(!state.active) return;
-  BY_OUT[state.active.out].ing.forEach(i=>setStock(i, stock(i)+1));
+  const n = runN();
+  BY_OUT[state.active.out].ing.forEach(i=>setStock(i, stock(i)+n));
   state.active = null; save(); renderAll(); document.title = baseTitle; toast("Craft cancelled – ingredients returned");
 }
 
@@ -448,7 +451,7 @@ function renderActive(){
   const box = document.getElementById("activeBox"), bar = document.getElementById("runBar");
   const a = state.active;
   if(!a){ box.innerHTML = ""; bar.hidden = true; return; }
-  const left = runLeft(), done = left===0, name = NAMES[a.out];
+  const left = runLeft(), done = left===0, name = `${runN()}× ${NAMES[a.out]}`;
   const pct = Math.min(100, Math.round((Date.now()-a.start)/(a.dur*600)));
   const leftTxt = left<60000 ? "<1m" : fmt(Math.ceil(left/60000));
   bar.hidden = false; bar.classList.toggle("done", done);
@@ -466,7 +469,7 @@ function renderActive(){
         ${done ? '' : `<button class="btn" id="finishRun">⏩ Finish now</button>`}
         <button class="btn danger" id="cancelRun">Cancel</button>
       </div>
-      <div class="hintline">Only one craft runs at a time. The next one has to be started manually.</div>
+      <div class="hintline">Only one crafting order (one recipe, any quantity) runs at a time. The next one has to be started manually.</div>
     </div>`;
 }
 
@@ -476,7 +479,7 @@ function checkDone(){
   renderActive();
   if(runLeft()===0 && !state.active.notified){
     state.active.notified = true; save();
-    const name = NAMES[state.active.out];
+    const name = `${runN()}× ${NAMES[state.active.out]}`;
     document.title = "✓ Ready – " + baseTitle;
     toast(`✓ ${name} is ready`);
     try{ navigator.vibrate && navigator.vibrate([200,100,200]); }catch(e){}
@@ -490,7 +493,7 @@ document.addEventListener("visibilitychange", ()=>{ if(!document.hidden) checkDo
 function calendarReminder(){
   const a = state.active; if(!a) return;
   const z = t => new Date(t).toISOString().replace(/[-:]/g,"").replace(/\.\d{3}/,"");
-  const name = NAMES[a.out], end = runEnd();
+  const name = `${runN()}× ${NAMES[a.out]}`, end = runEnd();
   const ics = ["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//GZW Crafting//EN","BEGIN:VEVENT",
     `UID:gzw-${a.start}@gzw-crafting`, `DTSTAMP:${z(Date.now())}`, `DTSTART:${z(end)}`, `DTEND:${z(end+5*60000)}`,
     `SUMMARY:GZW: ${name} ready`, "DESCRIPTION:Collect it and start the next craft.",
@@ -505,7 +508,7 @@ function calendarReminder(){
 }
 
 document.addEventListener("click", e=>{
-  const st = e.target.closest("button[data-start]"); if(st){ startCraft(st.dataset.start); return; }
+  const st = e.target.closest("button[data-start]"); if(st){ startCraft(st.dataset.start, +st.dataset.n); return; }
   const id = e.target.id;
   if(id==="collectRun") collectCraft();
   if(id==="finishRun" && armed(e.target, "Really finish? Tap again")) collectCraft();
