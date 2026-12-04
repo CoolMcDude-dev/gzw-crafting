@@ -121,7 +121,18 @@ header p{margin:2px 0 0;color:var(--muted);font-size:12px}
 .pbar i{display:block;height:100%;background:var(--accent);border-radius:5px}
 .runcard.done .pbar i{background:var(--ok)}
 .btn.start{color:var(--accent);border-color:#6b5715}
+.stepbtns{flex-wrap:wrap}
+.btn.start.primary{color:var(--accent-ink);border-color:var(--accent)}
 .stepbtns .run{color:var(--accent)}
+.num.ic{min-width:50px}
+.cpanel{margin-top:10px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--panel2)}
+.cpanel .ctitle{font-weight:700;margin-bottom:8px}
+.cpanel .crow{display:flex;align-items:center;gap:10px}
+.cpanel .crow span{flex:1}
+.cpanel .crow b{min-width:22px;text-align:center;font-size:17px}
+.cpanel .cinfo{margin:8px 0 2px;font-size:13px;line-height:1.45}
+.cpanel .muted{color:var(--muted)}
+.row .num.ic{color:var(--accent)}
 .foot{margin:28px 0 8px;text-align:center}
 .foot p{margin:10px 0 0;font-size:11px;color:var(--muted)}
 .coffee{display:inline-block;padding:9px 18px;border-radius:20px;border:1px solid var(--accent);color:var(--accent);text-decoration:none;font-weight:600;font-size:14px}
@@ -324,13 +335,19 @@ function renderStock(){
 }
 
 // ---------- Planer ----------
+// Ingredients already deducted for the running crafting order
+function inCraft(){
+  const m = {}, a = state.active;
+  if(a) BY_OUT[a.out].ing.forEach(i=>m[i]=(m[i]||0)+(a.n||1));
+  return m;
+}
 function calcNeeds(){
-  const need = {}, extra = {}, crafts = {...state.plan};
+  const need = {}, extra = {}, crafts = {...state.plan}, ic = inCraft();
   const add = (s,n) => need[s] = (need[s]||0) + n;
   for(const [out,n] of Object.entries(state.plan)) BY_OUT[out].ing.forEach(s=>add(s,n));
   if(state.resolve){
     for(const s of INTERMEDIATES){
-      const short = (need[s]||0) - stock(s);
+      const short = (need[s]||0) - stock(s) - (ic[s]||0);
       if(short>0){ crafts[s]=(crafts[s]||0)+short; extra[s]=short; need[s]-=short; BY_OUT[s].ing.forEach(i=>add(i,short)); }
     }
   }
@@ -347,8 +364,9 @@ function renderPlan(){
     badge.hidden = true; return;
   }
   const {need, extra, crafts} = calcNeeds();
-  const items = Object.keys(need);
-  const miss = s => Math.max(0, need[s]-stock(s));
+  const items = Object.keys(need), ic = inCraft();
+  const hasIc = items.some(s=>ic[s]);
+  const miss = s => Math.max(0, need[s]-stock(s)-(ic[s]||0));
   items.sort((a,b)=>(miss(b)>0)-(miss(a)>0) || NAMES[a].localeCompare(NAMES[b]));
   const missing = items.filter(s=>miss(s)>0);
   const totalMissing = missing.reduce((t,s)=>t+miss(s),0);
@@ -363,9 +381,10 @@ function renderPlan(){
     return `<div class="step"><div class="row">${icon(s,1)}<span class="nm">${esc(NAMES[s])}<small>${crafts[s]}× ${fmt(per)} = <b style="color:var(--text)">${fmt(sum)}</b>${extra[s]?' · intermediate':''}</small></span>
       <span class="num" style="min-width:64px"><span style="color:var(--accent);font-weight:700">${crafts[s]}×</span><small style="display:block;color:var(--muted);font-size:10px">done after ${fmt(elapsed)}</small></span></div>
       <div class="stepbtns">${state.active&&state.active.out===s?`<span class="run">⏱ running …</span>`:`<span class="${can===crafts[s]?'':'no'}">${hint}</span>`}
+        ${can>0&&can<crafts[s]?`<button class="btn sm start" data-start="${s}" data-n="${can}" ${state.active?'disabled':''}>▶ Start ${can}×</button>`:''}
         <button class="btn sm start" data-start="${s}" data-n="${crafts[s]}" ${state.active?'disabled':''}>▶ Start ${crafts[s]}×</button>
-        <button class="btn sm" data-book="${s}" data-n="1">1× ✓</button>
-        ${crafts[s]>1?`<button class="btn sm primary" data-book="${s}" data-n="${crafts[s]}">${crafts[s]}× ✓</button>`:''}</div></div>`;
+        ${state.active&&state.active.out===s?'':`<button class="btn sm" data-book="${s}" data-n="1">1× ✓</button>
+        ${crafts[s]>1?`<button class="btn sm primary" data-book="${s}" data-n="${crafts[s]}">${crafts[s]}× ✓</button>`:''}`}</div></div>`;
   }).join("");
   const totalTime = elapsed;
 
@@ -384,10 +403,11 @@ function renderPlan(){
     </div>
     <div class="sub"><span>Required items</span></div>
     <div class="list">
-      <div class="thead"><span>Item</span><span class="num">Need</span><span class="num">Stock</span><span class="num">Missing</span></div>
+      <div class="thead"><span>Item</span><span class="num">Need</span><span class="num">Stock</span>${hasIc?'<span class="num ic">In craft</span>':''}<span class="num">Missing</span></div>
       ${items.map(s=>{const f=miss(s);return `<div class="row">${icon(s,1)}<span class="nm">${esc(NAMES[s])}</span>
-        <span class="num">${need[s]}</span><span class="num">${stock(s)}</span><span class="num ${f?'bad':'ok'}">${f||'✓'}</span></div>`}).join("")}
+        <span class="num">${Math.max(0, need[s]-(ic[s]||0))}</span><span class="num">${stock(s)}</span>${hasIc?`<span class="num ic">${ic[s]?'⏱ '+ic[s]:'–'}</span>`:''}<span class="num ${f?'bad':'ok'}">${f||'✓'}</span></div>`}).join("")}
     </div>
+    ${hasIc?`<div class="hintline">“In craft” = already taken from stock for the running crafting order (not counted in Need).</div>`:''}
     <div class="actions">
       <button class="btn primary" id="doCraft">All crafted – update inventory</button>
       <button class="btn" id="copyMissing" ${missing.length?"":"disabled"}>Copy shopping list</button>
@@ -410,8 +430,9 @@ function bookStep(s, n){
 }
 
 function bookCraft(){
-  const {need} = calcNeeds();
-  for(const [s,n] of Object.entries(need)) setStock(s, stock(s)-n);
+  const {need} = calcNeeds(), ic = inCraft();
+  for(const [s,n] of Object.entries(need)) setStock(s, stock(s)-Math.max(0, n-(ic[s]||0)));
+  if(state.active){ state.active = null; document.title = baseTitle; }
   for(const [s,n] of Object.entries(state.plan)) setStock(s, stock(s)+n);
   state.plan = {}; save(); renderAll(); toast("Inventory updated ✓");
 }
@@ -440,35 +461,52 @@ function collectCraft(){
   state.active = null; save(); renderAll(); document.title = baseTitle;
   toast(`✓ ${n}× ${NAMES[s]} added – start the next order`);
 }
-function cancelCraft(){
+// Units already finished, based on elapsed time (time per unit = total / quantity)
+const runDoneUnits = () => { const a = state.active, n = runN();
+  return Math.min(n, Math.floor((Date.now()-a.start) / (a.dur*60000/n))); };
+let cancelK = null; // null = cancel panel closed, else number of finished units to keep
+function cancelCraft(k){
   if(!state.active) return;
-  const n = runN();
-  BY_OUT[state.active.out].ing.forEach(i=>setStock(i, stock(i)+n));
-  state.active = null; save(); renderAll(); document.title = baseTitle; toast("Craft cancelled – ingredients returned");
+  const s = state.active.out, n = runN(), {extra} = calcNeeds();
+  k = Math.max(0, Math.min(n, k|0));
+  BY_OUT[s].ing.forEach(i=>setStock(i, stock(i)+(n-k)));
+  if(k){ setStock(s, stock(s)+k); if(state.plan[s]) setPlan(s, state.plan[s] - Math.max(0, k-(extra[s]||0))); }
+  state.active = null; cancelK = null; save(); renderAll(); document.title = baseTitle;
+  toast(k ? `${k}× ${NAMES[s]} added · ingredients for ${n-k}× returned` : "Craft cancelled – ingredients returned");
 }
 
+const canNotifyF = () => "Notification" in window && Notification.permission !== "granted" && Notification.permission !== "denied";
 function renderActive(){
   const box = document.getElementById("activeBox"), bar = document.getElementById("runBar");
   const a = state.active;
-  if(!a){ box.innerHTML = ""; bar.hidden = true; return; }
-  const left = runLeft(), done = left===0, name = `${runN()}× ${NAMES[a.out]}`;
+  if(!a){ box.innerHTML = ""; bar.hidden = true; cancelK = null; return; }
+  const left = runLeft(), done = left===0, n = runN(), du = runDoneUnits(), name = `${n}× ${NAMES[a.out]}`;
+  if(done) cancelK = null;
+  const actions = cancelK!==null ? `
+      <div class="cpanel">
+        <div class="ctitle">Cancel crafting order</div>
+        <div class="crow"><span>Finished units</span>
+          <button class="btn sm" data-ck="-1" ${cancelK<=0?'disabled':''}>−</button><b>${cancelK}</b>
+          <button class="btn sm" data-ck="1" ${cancelK>=n?'disabled':''}>+</button></div>
+        <div class="cinfo">${cancelK?`${cancelK}× ${esc(NAMES[a.out])} → inventory<br>`:''}${n-cancelK?`Ingredients for ${n-cancelK}× returned to stock`:'No ingredients returned'}${cancelK!==du?`<br><span class="muted">By time: ${du} finished</span>`:''}</div>
+        <div class="actions"><button class="btn danger" id="cancelOk">Confirm cancel</button><button class="btn" id="cancelBack">Keep crafting</button></div>
+      </div>` : `
+      <div class="actions">
+        ${done ? `<button class="btn primary" id="collectRun">✓ Collect – add to inventory</button>`
+               : `<button class="btn" id="calRemind">📅 Calendar reminder</button>${canNotifyF()?`<button class="btn" id="notifyOn">🔔 Notify me</button>`:''}`}
+        ${done ? '' : `<button class="btn" id="finishRun">⏩ Finish now</button>`}
+        <button class="btn danger" id="cancelRun">Cancel</button>
+      </div>`;
   const pct = Math.min(100, Math.round((Date.now()-a.start)/(a.dur*600)));
   const leftTxt = left<60000 ? "<1m" : fmt(Math.ceil(left/60000));
   bar.hidden = false; bar.classList.toggle("done", done);
   bar.textContent = done ? `✓ ${name} ready – tap to collect` : `⏱ ${name} · ${leftTxt} left · done ${clock(runEnd())}`;
-  const canNotify = "Notification" in window && Notification.permission !== "granted" && Notification.permission !== "denied";
   box.innerHTML = `<div class="sub" style="margin-top:0"><span>Currently crafting</span></div>
     <div class="card runcard${done?' done':''}">
       <div class="rhead">${icon(a.out)}<div class="rtitle"><b>${esc(name)}</b>
-        <small>${done ? "Ready – collect it in the game!" : `${leftTxt} left · done at ${clock(runEnd())}`}</small></div>
+        <small>${done ? "Ready – collect it in the game!" : `${n>1?`${du} of ${n} done · `:''}${leftTxt} left · done at ${clock(runEnd())}`}</small></div>
         <div class="cbadge${done?' yes':''}"><b>${done?'✓':pct+'%'}</b><small>${done?'ready':'running'}</small></div></div>
-      <div class="pbar"><i style="width:${done?100:pct}%"></i></div>
-      <div class="actions">
-        ${done ? `<button class="btn primary" id="collectRun">✓ Collect – add to inventory</button>`
-               : `<button class="btn" id="calRemind">📅 Calendar reminder</button>${canNotify?`<button class="btn" id="notifyOn">🔔 Notify me</button>`:''}`}
-        ${done ? '' : `<button class="btn" id="finishRun">⏩ Finish now</button>`}
-        <button class="btn danger" id="cancelRun">Cancel</button>
-      </div>
+      <div class="pbar"><i style="width:${done?100:pct}%"></i></div>${actions}
       <div class="hintline">Only one crafting order (one recipe, any quantity) runs at a time. The next one has to be started manually.</div>
     </div>`;
 }
@@ -508,11 +546,20 @@ function calendarReminder(){
 }
 
 document.addEventListener("click", e=>{
-  const st = e.target.closest("button[data-start]"); if(st){ startCraft(st.dataset.start, +st.dataset.n); return; }
+  const st = e.target.closest("button[data-start]"); if(st){
+    const s = st.dataset.start, n = +st.dataset.n;
+    const lack = BY_OUT[s].ing.filter(i=>stock(i)<n).map(i=>`${n-stock(i)}× ${NAMES[i]}`);
+    if(lack.length && !st.dataset.armed) toast(`⚠ Missing: ${lack.join(", ")}`);
+    if(!lack.length || armed(st, "⚠ Start anyway?")) startCraft(s, n);
+    return; }
   const id = e.target.id;
   if(id==="collectRun") collectCraft();
   if(id==="finishRun" && armed(e.target, "Really finish? Tap again")) collectCraft();
-  if(id==="cancelRun" && armed(e.target, "Really cancel?")) cancelCraft();
+  if(id==="cancelRun"){ cancelK = runDoneUnits(); renderActive(); }
+  if(id==="cancelBack"){ cancelK = null; renderActive(); }
+  if(id==="cancelOk") cancelCraft(cancelK);
+  const ck = e.target.closest("button[data-ck]");
+  if(ck && cancelK!==null){ cancelK = Math.max(0, Math.min(runN(), cancelK + +ck.dataset.ck)); renderActive(); }
   if(id==="calRemind") calendarReminder();
   if(id==="notifyOn") Notification.requestPermission().then(p=>{ toast(p==="granted"?"🔔 Notifications on":"Notifications blocked"); renderActive(); });
   if(e.target.closest("#runBar")) document.querySelector('nav button[data-view="plan"]').click();
